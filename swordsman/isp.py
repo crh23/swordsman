@@ -1,4 +1,4 @@
-"""Nuvoton ISP (LDROM bootloader) over HID, as used by the BladeMaster PRO's NUC121.
+"""Nuvoton ISP (LDROM bootloader) over HID (Windows only), as used by the BladeMaster PRO's NUC121.
 
 Protocol per Nuvoton's open ISPTool (ISPLdCMD.cpp) and the NUC121 LDROM sample (ISP_USER.c):
   request  = 64 bytes: cmd u32 LE, packet index u32 LE, payload (zero padded)
@@ -19,7 +19,7 @@ import ctypes.wintypes as wt
 import struct
 import time
 
-from .hid import _HIDP_CAPS, enumerate_paths
+from .hid.windows import _HIDP_CAPS, enumerate_paths
 
 ISP_VID, ISP_PID = 0x0416, 0x3F00
 PACKET = 64

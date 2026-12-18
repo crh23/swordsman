@@ -12,6 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+if sys.platform != "win32":
+    raise unittest.SkipTest("the ISP flasher is Windows only")
+
 from swordsman import firmware, isp  # noqa: E402
 import isp_flash  # noqa: E402
 

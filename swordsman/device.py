@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 from . import protocol as P
-from .hid import HIDDevice, HIDError, enumerate_paths
+from .hid import HIDDevice, HIDError, find_vendor_interfaces
 
 
 class DeviceNotFound(RuntimeError):
@@ -15,10 +15,8 @@ def find_keyboards() -> list[tuple[P.Model, str]]:
     """Return (model, vendor-interface path) for every attached BladeMaster."""
     found = []
     for model in P.MODELS:
-        for path in enumerate_paths(P.VENDOR_ID, model.pid):
-            low = path.lower()
-            if "mi_00" in low and "col04" in low:
-                found.append((model, path))
+        for path in find_vendor_interfaces(P.VENDOR_ID, model.pid):
+            found.append((model, path))
     return found
 
 

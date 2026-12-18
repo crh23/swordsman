@@ -1,8 +1,10 @@
-"""Minimal Windows HID transport (ctypes only, no third-party deps)."""
+"""Windows HID transport (ctypes only, no third-party deps)."""
 from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+
+from ._common import HIDError
 
 _hid = ctypes.WinDLL("hid")
 _setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
@@ -48,10 +50,6 @@ _hid.HidD_FreePreparsedData.argtypes = [ctypes.c_void_p]
 _hid.HidP_GetCaps.argtypes = [ctypes.c_void_p, ctypes.POINTER(_HIDP_CAPS)]
 
 
-class HIDError(OSError):
-    pass
-
-
 def enumerate_paths(vid: int, pid: int) -> list[str]:
     """Return HID interface paths matching vid/pid."""
     guid = _GUID()
@@ -78,6 +76,11 @@ def enumerate_paths(vid: int, pid: int) -> list[str]:
     finally:
         _setupapi.SetupDiDestroyDeviceInfoList(info)
     return paths
+
+
+def find_vendor_interfaces(vid: int, pid: int) -> list[str]:
+    """Paths to the vendor collection: interface 0, top-level collection 4."""
+    return [p for p in enumerate_paths(vid, pid) if "mi_00" in p.lower() and "col04" in p.lower()]
 
 
 class HIDDevice:
