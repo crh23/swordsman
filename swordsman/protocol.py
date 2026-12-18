@@ -1,8 +1,8 @@
 """DREVO BladeMaster vendor protocol, reconstructed from DREVO Power Console 1.1.1.9.
 
-Everything in this module is derived from static analysis of the shipped
-binaries (Drevo.DriverComm.dll, Drevo.Config.dll, Drevo.MainDlg.dll).  Function
-addresses quoted in comments refer to Drevo.MainDlg.dll unless noted.
+From static analysis of Drevo.DriverComm.dll, Drevo.Config.dll and
+Drevo.MainDlg.dll.  Function addresses in comments are in Drevo.MainDlg.dll
+unless noted.
 
 Transport (Drevo.DriverComm.dll):
   * Vendor HID collection: interface MI_00, usage page 0xFF00 / usage 0x0001,
@@ -201,9 +201,12 @@ KEY_INDEX_VK = {
 
 # Slots per profile in the key-assignment address space (FUN_10051450).
 SLOTS_PER_PROFILE = {"87": 0x5B, "88": 0x5C, "91": 0x5F}
-# Per-key colour payload: header byte 3 per layout (FUN_10055080).
+# Per-key colour payload: header byte 3 per layout (FUN_10055080). It is the LED count:
+# the keys, then the 40-LED side strip (strip confirmed by eye on a PRO 88).
 COLOR_LAYOUT_BYTE = {"87": 0x7F, "88": 0x80, "91": 0x83}
 COLOR_PAYLOAD_LEN = 0x198
+SIDE_LED_COUNT = 40
+KEY_LED_COUNT = {layout: n - SIDE_LED_COUNT for layout, n in COLOR_LAYOUT_BYTE.items()}
 
 # Windows VK code -> human key name.
 VK_NAMES = {
@@ -216,7 +219,8 @@ VK_NAMES = {
     0xC0: "grave", 0xDB: "lbracket", 0xDC: "backslash", 0xDD: "rbracket", 0xDE: "quote",
     0xE2: "iso-backslash", 0xFE: "fn",
     0xC8: "knob-click", 0xC9: "knob-double", 0xCA: "knob-ccw", 0xCB: "knob-cw",
-    0x87: "f24", 0x88: "m-key-1", 0x89: "m-key-2", 0x8A: "m-key-3", 0x8B: "m-key-4",
+    # JIS keys on the 91-key layout; DPC uses their HID usages as VK codes
+    0x87: "ro", 0x88: "kana", 0x89: "yen", 0x8A: "henkan", 0x8B: "muhenkan",
 }
 for _c in range(0x30, 0x3A):
     VK_NAMES[_c] = chr(_c)
@@ -236,7 +240,7 @@ VK_TO_HID = {
     0xBA: 0x33, 0xBB: 0x2E, 0xBC: 0x36, 0xBD: 0x2D, 0xBE: 0x37, 0xBF: 0x38, 0xC0: 0x35,
     0xDB: 0x2F, 0xDC: 0x31, 0xDD: 0x30, 0xDE: 0x34, 0xE2: 0x64, 0xFE: 0xFE,
     0xC8: 0x70, 0xC9: 0x71, 0xCA: 0x72, 0xCB: 0x73,
-    0x87: 0x73, 0x88: 0x88, 0x89: 0x89, 0x8A: 0x8A, 0x8B: 0x8B,
+    0x87: 0x87, 0x88: 0x88, 0x89: 0x89, 0x8A: 0x8A, 0x8B: 0x8B,  # as in the 91 firmware keymaps
 }
 for _c in range(0x31, 0x3A):
     VK_TO_HID[_c] = _c - 0x13
@@ -315,7 +319,7 @@ def timing_byte(release: bool, delay_ms: int) -> int:
     elif delay_ms <= 1550:
         count, unit = delay_ms // 50, 1
     elif delay_ms <= 3100:
-        count, unit = delay_ms // 100, 2  # inferred: decompiler output ambiguous here
+        count, unit = delay_ms // 100, 2  # confirmed on hardware: 2x unit 1, 1/10 of unit 3
     else:
         count, unit = min(delay_ms, 31000) // 1000, 3
     return (0x80 if release else 0) | (unit << 5) | (count & 0x1F)
@@ -365,10 +369,17 @@ def key_combo_payload(layout: str, profile: int, vk: int, hids: list[int]) -> by
     return bytes(buf)
 
 
+# The keyboard's macro clock runs slow: a delay encoded as 1000 ms lasts about 1.92 s
+# (measured on a PRO 88, firmware S2.03). Macro delays are divided by this so they
+# last as long as written.
+MACRO_CLOCK_FACTOR = 1.92
+
+
 def key_macro_payload(
     layout: str, profile: int, vk: int, events: list[tuple[str, int, int]], repeat: int = 1
 ) -> bytes:
-    """events: list of ('down'|'up', hid, delay_after_ms). Up to 125 events."""
+    """events: list of ('down'|'up', hid, delay_after_ms), delays in real milliseconds.
+    Up to 125 events."""
     if not 0 <= repeat <= 255:
         raise ValueError("repeat must be 0-255")
     buf = _key_header(layout, profile, vk)
@@ -378,23 +389,53 @@ def key_macro_payload(
         if pos + 2 > KEY_PAYLOAD_LEN:
             raise ValueError("macro too long")
         buf[pos] = hid
-        buf[pos + 1] = timing_byte(kind == "up", delay)
+        buf[pos + 1] = timing_byte(kind == "up", round(delay / MACRO_CLOCK_FACTOR))
         pos += 2
     return bytes(buf)
 
 
 # --------------------------------------------------------------------------
 # Per-key colour payload (Custom mode), 0x198 bytes, bulk write.
-#   [F3, 00, 00, layout_byte, (R,G,B) * key_index ...]   (FUN_10055080)
+#   [F3, 00, 00, layout_byte, (R,G,B) * key_index ..., (R,G,B) * side LED ...]  (FUN_10055080)
+# The side strip runs clockwise seen from above: along the back, down the
+# right side, right to left along the front, then up the left side (where slot 0 sits on the
+# back edge is not pinned down).
 # --------------------------------------------------------------------------
-def color_payload(layout: str, colors: dict[int, tuple[int, int, int]]) -> bytes:
+def color_payload(
+    layout: str,
+    colors: dict[int, tuple[int, int, int]],
+    side: list[tuple[int, int, int]] | None = None,
+) -> bytes:
     buf = bytearray(COLOR_PAYLOAD_LEN)
     buf[0] = 0xF3
     buf[3] = COLOR_LAYOUT_BYTE[layout]
-    for idx, (r, g, b) in colors.items():
-        off = 4 + idx * 3
-        buf[off:off + 3] = bytes([r, g, b])
+    keys = KEY_LED_COUNT[layout]
+    for idx, rgb in colors.items():
+        if not 0 <= idx < keys:
+            raise ValueError(f"key index {idx} has no LED")
+        buf[4 + idx * 3:7 + idx * 3] = bytes(rgb)
+    for i, rgb in enumerate((side or [])[:SIDE_LED_COUNT]):
+        off = 4 + (keys + i) * 3
+        buf[off:off + 3] = bytes(rgb)
     return bytes(buf)
+
+
+# Status reply (05 FA), as observed on a PRO 88. DPC reads it only before changing the
+# lighting mode, and then may send 05 FE 00 02 01 first; it never shows the values.
+#   byte 0: active profile 0-2
+#   byte 1: lighting effect, 0 = Static ... 8 = Aurora (Mode - 1)
+#   byte 2: 1 while Custom per-key colours are on
+#   byte 3: usually 3; was 2 for a while after lighting was turned off. Meaning unknown
+#   byte 5: always 1. Bytes 4, 6, 7: always 0
+def describe_status(status: bytes) -> str:
+    profile, effect, custom = status[0], status[1], status[2]
+    if custom:
+        mode = "custom"
+    elif effect <= 8:
+        mode = Mode(effect + 1).name.lower().replace("_", "-")
+    else:
+        mode = f"effect {effect}"
+    return f"G{profile + 1}, {mode}"
 
 
 SEVEN_BYTE_FIRMWARE_MARKER = "180905"

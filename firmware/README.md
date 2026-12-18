@@ -1,135 +1,105 @@
 # BladeMaster PRO / TE firmware
 
-This folder and the tools next to it are for people who want to study or modify the firmware of
-DREVO BladeMaster PRO and TE keyboards:
+Notes from modifying the keyboard's firmware, and some useful tools. The firmware images
+themselves aren't included (copyright), but are available online (see below).
+[NOTES.md](NOTES.md) describes the hardware and firmware.
 
-- [`tools/extract_firmware.py`](../tools/extract_firmware.py) gets the stock images out of DREVO's
-  own updaters.
-- [`tools/firmware_info.py`](../tools/firmware_info.py) shows where the main structures are in any
-  image.
-- [`tools/isp_probe.py`](../tools/isp_probe.py) and [`tools/isp_flash.py`](../tools/isp_flash.py)
-  talk to the keyboard's bootloader to identify the chip and to flash an image.
-- [NOTES.md](NOTES.md) describes the hardware and the firmware's design.
+The flashing process described here has only been tested on the PRO 88. The keyboard's
+bootloader does support recovery from a bad flash, but that hasn't been tested, so proceed at your
+own risk.
 
-**The firmware images are not in this repository.** They are DREVO's copyrighted work. You
-download DREVO's updaters yourself and extract the images locally. The extractor reads the files
-and never runs them.
+## Get the stock images
 
-## Getting the stock images
+DREVO's firmware updaters can be found in the releases of
+[github.com/daids/customer](https://github.com/daids/customer/releases), a personal GitHub
+account that DPC 1.1.1.9's own updater downloads from. The easiest is the Mac updater,
+[`KeyboardFirmware.zip`](https://github.com/daids/customer/releases/download/mac_keyboardfirmware/KeyboardFirmware.zip)
+(250 KB): it holds the six current images as plain files, so it works on any OS.
 
-DREVO published its updates as release assets on
-[github.com/daids/customer/releases](https://github.com/daids/customer/releases). The keyboard
-updaters there contain these images:
+```powershell
+python tools/extract_firmware.py KeyboardFirmware.zip
+```
 
-| Image | Keyboard | Found in |
+| Image | Keyboard | Also in these releases (tag names) |
 |---|---|---|
-| `Pro87_H0.01_S2.03.bin` | BladeMaster PRO 87 | `kb_bm_pro_87_fwversion/DrevoFirmware.zip`, `Drevo_upgrade/upgrade.zip`, both Mac zips |
-| `Pro88_H0.01_S2.03.bin` | BladeMaster PRO 88 (ISO) | `kb_bm_pro_88_fwversion/DrevoFirmware.zip`, `Drevo_upgrade/upgrade.zip`, both Mac zips |
-| `Pro91_H0.01_S2.03.bin` | BladeMaster PRO 91 (JIS) | `kb_bm_pro_91_fwversion/DrevoFirmware.zip`, `Drevo_upgrade/upgrade.zip`, both Mac zips |
-| `TE87_H0.11_S1.15.bin` | BladeMaster TE 87 | `kb_bm_te_87_fwversion/DrevoFirmware.zip`, both Mac zips |
-| `TE88_H0.11_S1.15.bin` | BladeMaster TE 88 (ISO) | `kb_bm_te_88_fwversion/DrevoFirmware.zip`, both Mac zips |
-| `TE91_H0.11_S1.15.bin` | BladeMaster TE 91 (JIS) | `kb_bm_te_91_fwversion/DrevoFirmware.zip`, both Mac zips |
-| `TE87_H1.00_S1.02.bin` | BladeMaster "TS 87": a TE 87 on a newer board (H1.00) | `kb_bm_se_87_fwversion/DrevoFirmware.zip` |
-| `Pro91_H0.01_S1.66.bin` | PRO 91, older beta | `kb_bm_pro_91_fwversion_beta/DrevoFirmware.zip` |
-| `TE87_H0.11_S1.12.bin` | TE 87, older beta | `kb_bm_te_87_fwversion_beta/DrevoFirmware.zip` |
+| `Pro87_H0.01_S2.03.bin` | PRO 87 | `kb_bm_pro_87_fwversion`, `Drevo_upgrade` |
+| `Pro88_H0.01_S2.03.bin` | PRO 88 (ISO) | `kb_bm_pro_88_fwversion`, `Drevo_upgrade` |
+| `Pro91_H0.01_S2.03.bin` | PRO 91 (JIS) | `kb_bm_pro_91_fwversion`, `Drevo_upgrade` |
+| `TE87_H0.11_S1.15.bin` | TE 87 | `kb_bm_te_87_fwversion` |
+| `TE88_H0.11_S1.15.bin` | TE 88 (ISO) | `kb_bm_te_88_fwversion` |
+| `TE91_H0.11_S1.15.bin` | TE 91 (JIS) | `kb_bm_te_91_fwversion` |
+| `TE87_H1.00_S1.02.bin` | TS 87 (a TE 87 on board H1.00) | `kb_bm_se_87_fwversion` only |
+| `Pro91_H0.01_S1.66.bin` | PRO 91, older beta | `kb_bm_pro_91_fwversion_beta` only |
+| `TE87_H0.11_S1.12.bin` | TE 87, older beta | `kb_bm_te_87_fwversion_beta` only |
 
-The quickest way to get all six current images is `mac_keyboardfirmware/KeyboardFirmware.zip`
-(about 250 KB). It works on Windows too: the Mac app simply carries the raw images as
-`bm_*_update.bin`.
+The extractor takes any of these zips, an updater `.exe` or a raw image. It writes only images
+listed in [SHA256SUMS](SHA256SUMS), which records each stock image's hash. Older PRO versions are in the early-2019 updaters, which are
+packed with VMProtect and can't be extracted. Wireless dongle firmware isn't in any package.
 
-Extract with:
+## Inspect an image
 
-    python tools/extract_firmware.py path\to\KeyboardFirmware.zip path\to\DrevoFirmware.zip ...
+```powershell
+python tools/firmware_info.py firmware\TE88_H0.11_S1.15.bin --rows
+```
 
-The extractor accepts any of the zips above, a `DrevoFirmware.exe` / `*-Layout.exe` updater, or a
-raw image. It writes an image into this folder only if the image's SHA-256 is listed in
-[SHA256SUMS](SHA256SUMS), and names it after that entry. It also recognises each of the
-downloads above by hash and says what it is.
+This prints the free space, the lighting mode tables, the Rainbow effect's address, the key
+framebuffer, the profile state and the key rows, all found from the image itself.
+[NOTES.md](NOTES.md) explains each of these. It works on stock images, not patched ones.
 
-Not available:
+An image is a raw Cortex-M0 program loaded at address 0. Its version string, such as
+`TE87_H0.11_S1.15_190531154225`, is what the keyboard reports to `python -m swordsman info`.
+The first two parts are the model and board revision (`H`), the third is the firmware version
+(`S`), and an image must only go on a keyboard
+that reports the same.
 
-- **Older PRO versions** (S1.38, S1.45, S2.00, ...). The early-2019 updaters
-  (`DREVO_Update_20190108`, `DREVO_Update_20190118`) are packed with VMProtect, so their images
-  cannot be extracted without running them. The extractor says so and skips them.
-- **Wireless dongle firmware.** The `DREVO WIRELESS Update` tool downloads its firmware
-  separately; none of the packages contain it.
+## Flash
 
-## About the images
+On every plug-in the keyboard briefly runs a Nuvoton ISP bootloader (USB HID 0416:3F00). This is
+confirmed on the PRO 88 only. The TE updaters use the same program, so the TE boards very probably
+work the same way.
 
-- Each image is a raw ARM Cortex-M0 (Thumb) program for the keyboard's Nuvoton NUC121, loaded at
-  address 0x00000000.
-- Word 0 is the initial stack pointer (0x2000xxxx). Word 1 is the reset vector: 0xD5 in PRO
-  images, 0x181 in TE images.
-- A version string such as `Pro88_H0.01_S2.03` or `TE87_H0.11_S1.15_190531154225` is embedded
-  near the end. The keyboard reports the same string over the `05 F4` command
-  (`python -m swordsman info`).
-  - The part before the software version (`Pro88_H0.01`, `TE87_H1.00`) is the model and board
-    revision.
-  - An image should only be flashed to a keyboard reporting the same model and board revision.
-- In the Windows updaters, the image is the PE resource of type "BIN", id 136.
+The bootloader is only reachable for a moment after the keyboard is plugged in, so both scripts
+print "Unplug the keyboard, then plug it back in now" and wait for that (120 seconds by default,
+`--wait` changes it).
 
-To see where an image's main structures are:
+1. Check the chip (read-only). Run this, then unplug and re-plug the keyboard:
 
-    python tools/firmware_info.py firmware\TE88_H0.11_S1.15.bin --rows
+   ```powershell
+   python tools/isp_probe.py
+   ```
 
-This prints the free space, the lighting mode tables, the Rainbow effect, the key framebuffer,
-the profile state and which keys are in which physical row, all found from the image itself.
-It analyses stock images. A patched image whose effect table has been changed may not be
-recognised.
+   A PRO 88 reports device ID 0x00012105 (NUC121SC2AE). If yours reports a different ID,
+   `isp_flash.py` refuses unless you pass the ID the probe reported with `--device-id`. Only do
+   that if it is the same chip family.
 
-## Flashing
+2. Check the image, then flash it. Without `--yes` this is a dry run: it checks the image and
+   changes nothing. With `--yes` it asks you to re-plug the keyboard, then erases and
+   reprograms the firmware:
 
-The PRO 88 starts a Nuvoton ISP bootloader (USB HID 0416:3F00) for a moment every time it is
-plugged in. DREVO's updater uses it, and so does `isp_flash.py`. The TE updaters are builds of
-the same program, so the TE keyboards very probably work the same way, but this is unconfirmed.
+   ```powershell
+   python tools/isp_flash.py firmware\IMAGE.bin
+   python tools/isp_flash.py firmware\IMAGE.bin --yes
+   ```
 
-1. Identify the chip first. Run this, then re-plug the keyboard:
+   The flasher refuses an image for a different model or board revision than the connected
+   keyboard reports (`--no-board-check` skips that check). It also refuses an image that is not
+   a listed stock image unless you pass `--modified`, and then shows which bytes differ from
+   stock.
 
-       python tools/isp_probe.py
+The tools talk to the keyboard through Windows' HID API, like swordsman itself.
 
-   It reads the bootloader version, chip ID and configuration, then starts the normal firmware
-   again. It never writes. On a PRO 88 it reports device ID 0x00012105 (NUC121SC2AE) and a
-   configuration that boots the bootloader first. **Only the PRO 88 has been checked.** If your
-   keyboard reports a different chip ID, pass that ID to `isp_flash.py` with `--device-id`
-   only if you are confident it is the same family of chip.
+Profiles, remaps and colours are on a separate SPI flash chip, so flashing doesn't touch them.
 
-2. Check, then flash:
+**Recovery.** If an image misbehaves, re-plug the keyboard and flash the stock image, with
+`--no-board-check` (which skips the check that the keyboard and image match) in case the broken
+firmware can't answer the version query. These tools can't
+erase the bootloader, so this should work, but it hasn't been tested. Flashing a modified image
+has been done on a PRO 88.
 
-       python tools/isp_flash.py firmware\IMAGE.bin
-       python tools/isp_flash.py firmware\IMAGE.bin --yes
+## Modify
 
-   Before erasing anything it:
-   - checks the image's size and vector table;
-   - asks the connected keyboard for its version string and refuses if the model or board
-     revision differs from the image's;
-   - refuses an image that is not a listed stock image unless you pass `--modified`. In that
-     case it first lists the byte ranges that differ from the stock image of the same version,
-     if you have extracted it.
-   - Once connected to the bootloader, it checks the chip ID and boot configuration.
-   - It erases and programs the firmware area, and starts the new firmware only if the
-     bootloader's checksum of what it wrote matches the image.
-
-Profiles, remaps and colours live on a separate SPI flash chip, so flashing does not touch them.
-
-### Recovery
-
-The bootloader (in the chip's LDROM) is never erased by these tools, and it runs at every
-plug-in. If a flashed image misbehaves, or a flash is interrupted, re-plug the keyboard and flash
-the stock image for it. A keyboard with broken firmware may not answer the version query, so skip
-that check:
-
-    python tools/isp_flash.py firmware\Pro88_H0.01_S2.03.bin --yes --no-board-check
-
-Flashing a modified image through the bootloader has been done on a PRO 88. Recovering from a broken or interrupted flash has **not** been tested. It is expected to work
-because the bootloader runs before the application, but this is inferred, not observed.
-
-## Modifying the firmware
-
-[NOTES.md](NOTES.md) describes the lighting pipeline and how to add code to an image ("Writing a
-patch"). The short version:
-
-- New code goes in the free space after the image.
-- You redirect one entry of the effect table to it.
-- Your code calls the original effect, then changes the key framebuffer.
-- `firmware_info.py` gives every address you need, for any of the images above.
-- Flash the result with `isp_flash.py --modified`.
+Put new code in the free space after the image, and point one entry of the effect table (the
+list of lighting-effect functions) at it. Your code calls the original effect, then changes the
+key framebuffer (the per-key colours the effect has just drawn). The PRO images have only 72–284
+bytes free, the TE images about 3 KB. `firmware_info.py` gives
+the addresses for every image. See "Writing a patch" in [NOTES.md](NOTES.md).

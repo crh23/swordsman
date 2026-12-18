@@ -31,6 +31,12 @@ class LightingTests(unittest.TestCase):
 
 
 class KeyTests(unittest.TestCase):
+    def test_jis_keys_send_their_own_usages(self):
+        # the 91 firmware's default keymap sends 0x87-0x8B for these keys
+        for name, hid in (("ro", 0x87), ("kana", 0x88), ("yen", 0x89), ("henkan", 0x8A), ("muhenkan", 0x8B)):
+            self.assertEqual(P.resolve_hid(name), hid)
+            self.assertIn(P.resolve_vk(name), P.KEY_INDEX_VK["91"])
+
     def test_tables_match_dpc_lengths(self):
         self.assertEqual(len(P.KEY_INDEX_VK["87"]), 91)
         self.assertEqual(len(P.KEY_INDEX_VK["88"]), 92)
@@ -63,6 +69,11 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(P.timing_byte(False, 100), 10)
         self.assertEqual(P.timing_byte(False, 2000) >> 5, 3 - 1)
 
+    def test_macro_delay_is_real_time(self):
+        # 1000 real ms -> ~521 encoded ms -> unit 1 (50 ms), count 10
+        buf = P.key_macro_payload("88", 0, P.resolve_vk("pause"), [("up", 4, 1000)])
+        self.assertEqual(buf[6], 0x80 | (1 << 5) | 10)
+
 
 class FramingTests(unittest.TestCase):
     def test_seven_byte(self):
@@ -88,6 +99,22 @@ class ColorTests(unittest.TestCase):
         buf = P.color_payload("88", {0: (1, 2, 3)})
         self.assertEqual(buf[:7], bytes([0xF3, 0, 0, 0x80, 1, 2, 3]))
         self.assertEqual(len(buf), 0x198)
+
+    def test_side_strip_follows_keys(self):
+        self.assertEqual(P.KEY_LED_COUNT, {"87": 87, "88": 88, "91": 91})
+        buf = P.color_payload("88", {}, side=[(9, 8, 7)] * 40)
+        self.assertEqual(buf[4 + 87 * 3:4 + 88 * 3], bytes(3))       # last key untouched
+        self.assertEqual(buf[0x10C:0x10F], bytes([9, 8, 7]))         # first strip LED
+        self.assertEqual(buf[0x10C + 39 * 3:0x10C + 40 * 3], bytes([9, 8, 7]))
+        self.assertEqual(buf[0x10C + 40 * 3:], bytes(len(buf) - 0x10C - 120))
+
+    def test_knob_index_has_no_led(self):
+        with self.assertRaises(ValueError):
+            P.color_payload("88", {88: (1, 1, 1)})
+
+    def test_describe_status(self):
+        self.assertEqual(P.describe_status(bytes([0, 2, 0, 3, 0, 1, 0, 0])), "G1, rainbow")
+        self.assertEqual(P.describe_status(bytes([2, 0, 1, 3, 0, 1, 0, 0])), "G3, custom")
 
 
 if __name__ == "__main__":

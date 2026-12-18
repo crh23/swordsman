@@ -1,19 +1,10 @@
-"""Extract stock BladeMaster PRO/TE firmware images from DREVO's own updaters.
+"""Extract stock BladeMaster PRO/TE firmware images from DREVO's updaters (see firmware/README.md).
 
-The firmware is DREVO's copyrighted work and is not included in this repository. Download one of
-DREVO's updater packages yourself (see firmware/README.md), then run:
+    python tools/extract_firmware.py KeyboardFirmware.zip [DrevoFirmware.zip ...]
 
-    python tools/extract_firmware.py path/to/DrevoFirmware.zip [more files...]
-
-Accepted inputs, as downloaded or unpacked:
-  - a Windows keyboard updater (`DrevoFirmware.exe`, `*-Layout.exe`): the image is its PE resource
-    of type "BIN", id 136;
-  - DREVO's `upgrade.zip`, a `DrevoFirmware.zip`, or the Mac `KeyboardFirmware.zip` /
-    `drevo-firmware-upgrade.zip` (whose `bm_*_update.bin` files are the raw images);
-  - a raw image `.bin`.
-Nothing is executed. An image is written to firmware/ only if its SHA-256 is listed in
-firmware/SHA256SUMS, and it is named after that entry. With --allow-unknown, an image that is not
-listed but looks valid is written as `<version string>_unverified.bin`.
+Inputs: DREVO's zips, a Windows updater .exe (the image is PE resource "BIN" 136), or a raw image.
+Only images listed in firmware/SHA256SUMS are written, named after their entry. --allow-unknown
+also writes other valid-looking images, as `<version>_unverified.bin`.
 """
 from __future__ import annotations
 
@@ -35,7 +26,7 @@ SUMS = FIRMWARE_DIR / "SHA256SUMS"
 RESOURCE_TYPE = "BIN"
 RESOURCE_ID = 136
 
-# Release assets on github.com/daids/customer (DREVO's update channel), as of 2026-12-18.
+# Release assets on github.com/daids/customer, where DPC's updater downloads firmware from, as of 2026-12-18.
 KNOWN_DOWNLOADS = {
     "506f79d1d39cf8ed50ec4d9f9c4f3295ca844062c36b7dfeacdcd7528b891365": "Drevo_upgrade/upgrade.zip (PRO 87/88/91 S2.03)",
     "930da64301ff8866eeb01691f7eef8bdd7527475e1b909d90ed45af8217121de": "kb_bm_pro_87_fwversion/DrevoFirmware.zip (PRO 87 S2.03)",
@@ -142,16 +133,7 @@ def image_from_exe(pe: bytes) -> bytes:
         raise
 
 
-def load_sums(path: Path = SUMS) -> dict[str, str]:
-    sums = {}
-    for line in path.read_text().splitlines():
-        if line.strip():
-            digest, name = line.split(maxsplit=1)
-            sums[digest.lower()] = name.lstrip("*")
-    return sums
-
-
-def candidates(path: Path) -> list[tuple[str, bytes]]:
+def candidates(path: Path) -> list[tuple[str, bytes | str]]:
     """(label, image bytes or an error string) for every firmware image found in a file."""
     found: list[tuple[str, bytes | str]] = []
 
@@ -190,10 +172,10 @@ def main() -> int:
                     help="also write valid-looking images that are not in SHA256SUMS")
     args = ap.parse_args()
 
-    sums = load_sums()
+    sums = firmware.load_sums(SUMS)
     args.outdir.mkdir(parents=True, exist_ok=True)
     written: dict[str, Path] = {}
-    unknown = errors = 0
+    unknown = 0
     for source in args.sources:
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         print(f"{source.name}: sha256 {digest}")
@@ -202,12 +184,10 @@ def main() -> int:
         found = candidates(source)
         if not found:
             print("  no keyboard updater or firmware image found in this file")
-            errors += 1
         for label, img in found:
             short = label.split(":", 1)[-1]
             if isinstance(img, str):
                 print(f"  {short}: {img}")
-                errors += 1
                 continue
             h = hashlib.sha256(img).hexdigest()
             version = firmware.find_version(img)

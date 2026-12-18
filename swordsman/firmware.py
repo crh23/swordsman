@@ -1,15 +1,14 @@
 """Static analysis of BladeMaster PRO/TE application firmware images (raw NUC121 APROM images).
 
-Everything here reads bytes; nothing is executed. `analyse(image)` finds, without any per-model
-hardcoded addresses:
+`analyse(image)` finds, without any per-model hardcoded addresses:
 
   - the version string (e.g. `Pro88_H0.01_S2.03`), USB VID/PID and product string;
   - the lighting mode tables: 9 mode-init pointers followed by 9 effect pointers;
   - the Rainbow effect (internal mode 2) and the routine that draws it;
   - the key framebuffer, the profile-state block and its record size;
-  - which keys are in which physical row, from the PRO family's layout matrix in flash or the TE
-    family's row table in RAM (recovered by running the image's own Keil RW-data decompression
-    in Python);
+  - the rows of keys in the firmware's own layout data: the PRO family's layout matrix in flash
+    or the TE family's row table in RAM (recovered by redoing the image's Keil RW-data
+    decompression in Python);
   - the external SPI-flash sectors used for each profile's settings.
 
 See firmware/NOTES.md for what these structures are.
@@ -19,6 +18,7 @@ from __future__ import annotations
 import re
 import struct
 from dataclasses import dataclass, field
+from pathlib import Path
 
 APROM_SIZE = 0x8000                       # NUC121SC2AE: 32 KB application flash
 SRAM = (0x20000000, 0x20002000)           # 8 KB
@@ -31,6 +31,14 @@ VERSION_RE = re.compile(rb"(?P<model>(?:Pro|TE)\d{2})_(?P<hw>H\d+\.\d+)_(?P<sw>S
 
 class AnalysisError(ValueError):
     pass
+
+
+def load_sums(path: Path) -> dict[str, str]:
+    """sha256 -> file name, from a `sha256sum`-style file (missing file: empty)."""
+    if not path.exists():
+        return {}
+    pairs = (line.split(maxsplit=1) for line in path.read_text().splitlines() if line.strip())
+    return {digest.lower(): name.lstrip("*") for digest, name in pairs}
 
 
 @dataclass(frozen=True)
@@ -177,7 +185,7 @@ class Analysis:
     profile_state: int
     profile_record_size: int
     key_count: int
-    rows: list[list[int]]                    # physical rows, top first, keys in column order
+    rows: list[list[int]]                    # rows of the firmware's layout data, top first
     row_source: str
     spi_profile_sectors: int | None          # flash address of the profile-1 sector pair
     notes: list[str] = field(default_factory=list)
@@ -285,7 +293,7 @@ def analyse(img: bytes) -> Analysis:
         raise AnalysisError("rows do not cover keys 0..N-1 exactly once")
     for r, row in enumerate(rows):
         if sorted(row) != list(range(min(row), max(row) + 1)):
-            notes.append(f"row {r} is not a contiguous range of key indices: {row}")
+            notes.append(f"row {r} is not a contiguous range of key indices")
 
     spi = next((i for i in range(0, len(img) - 3, 4) if _word(img, i) == 0x1FD000), None)
     vid, pid = _usb_ids(img)

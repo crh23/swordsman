@@ -122,7 +122,12 @@ class Keyboard:
         self.bulk(P.key_macro_payload(self.layout, profile, vk, events, repeat))
 
     # ---- per-key colour (Custom mode) ----------------------------------
-    def set_custom_colors(self, colors: dict[int, tuple[int, int, int]], brightness: int = 15) -> None:
+    def set_custom_colors(
+        self,
+        colors: dict[int, tuple[int, int, int]],
+        brightness: int = 15,
+        side: list[tuple[int, int, int]] | None = None,
+    ) -> None:
         self.set_lighting(P.Mode.CUSTOM, brightness=brightness)
         time.sleep(0.03)  # DPC sleeps 30 ms after the FE command (FUN_100555a0)
-        self.bulk(P.color_payload(self.layout, colors))
+        self.bulk(P.color_payload(self.layout, colors, side))

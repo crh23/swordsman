@@ -1,26 +1,12 @@
-"""Flash a firmware image to a BladeMaster PRO/TE keyboard through its Nuvoton ISP bootloader.
+"""Flash a firmware image to a BladeMaster keyboard through its Nuvoton ISP bootloader.
 
-Safety checks before anything is erased:
-  - the image is at most 32 KB (the NUC121's APROM), a multiple of 4 bytes, and has a plausible
-    Cortex-M vector table (stack pointer in the 8 KB SRAM, Thumb reset vector inside the image);
-  - the image carries a version string such as `Pro88_H0.01_S2.03`. If it is not a stock image
-    listed in firmware/SHA256SUMS you must pass --modified; the bytes that differ from the stock
-    image of the same version are listed first, if that stock image is in firmware/;
-  - the connected keyboard reports the same model and board revision (`Pro88_H0.01`, `TE87_H1.00`,
-    ...) as the image. If no keyboard answers, for example because its firmware is broken, pass
-    --no-board-check after making sure you have the right image;
-  - the bootloader reports the expected chip (device ID 0x00012105, NUC121SC2AE, by default) and
-    CONFIG0 boots from LDROM, so the bootloader runs on every plug-in and a failed flash can be
-    redone.
-After programming, the 16-bit sum of the flash the bootloader read back must equal the image's
-sum. Only then is RUN_APROM sent.
+    python tools/isp_flash.py IMAGE.bin           # checks only
+    python tools/isp_flash.py IMAGE.bin --yes     # checks, then flash
 
-Recovery: if anything goes wrong, re-plug and flash the stock image for your keyboard, e.g.
-    python tools/isp_flash.py firmware/Pro88_H0.01_S2.03.bin --yes --no-board-check
-
-Usage:
-    python tools/isp_flash.py IMAGE.bin            # checks only
-    python tools/isp_flash.py IMAGE.bin --yes      # checks, then flash
+Before erasing anything it checks the image (size, vector table, version string; --modified for
+anything not in firmware/SHA256SUMS), that the connected keyboard reports the image's model and
+board revision (--no-board-check to skip, e.g. when recovering), and the bootloader's chip ID and
+boot configuration. It starts the new firmware only if the bootloader's checksum matches.
 """
 from __future__ import annotations
 
@@ -36,12 +22,6 @@ from swordsman import firmware, isp  # noqa: E402
 FIRMWARE_DIR = ROOT / "firmware"
 SUMS = FIRMWARE_DIR / "SHA256SUMS"
 DEFAULT_DEVICE_ID = 0x00012105   # NUC121SC2AE, read from a PRO 88
-
-
-def load_sums(path: Path = SUMS) -> dict[str, str]:
-    if not path.exists():
-        return {}
-    return {d.lower(): n.lstrip("*") for d, n in (l.split(maxsplit=1) for l in path.read_text().splitlines() if l.strip())}
 
 
 def stock_name_for(version: firmware.Version) -> str:
@@ -124,7 +104,7 @@ def main() -> int:
     args = ap.parse_args()
 
     img = args.image.read_bytes()
-    sums = load_sums()
+    sums = firmware.load_sums(SUMS)
     info = inspect_image(img, sums)
     version = info["version"]
     print(f"image   {args.image} ({len(img)} bytes)")

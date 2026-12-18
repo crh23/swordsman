@@ -1,4 +1,4 @@
-"""Tests for tools/extract_firmware.py on a synthetic PE file (no vendor files needed)."""
+"""Tests for tools/extract_firmware.py on synthetic PE files and zips (no vendor files needed)."""
 import io
 import struct
 import sys
@@ -65,7 +65,7 @@ class FindResourceTest(unittest.TestCase):
             ef.find_resource(b"hello world" * 10, "BIN", 136)
 
     def test_sums_file_lists_stock_images(self):
-        names = set(ef.load_sums().values())
+        names = set(ef.firmware.load_sums(ef.SUMS).values())
         self.assertEqual(len(names), 9)
         self.assertLessEqual({f"Pro{n}_H0.01_S2.03.bin" for n in (87, 88, 91)}, names)
         self.assertLessEqual({f"TE{n}_H0.11_S1.15.bin" for n in (87, 88, 91)}, names)

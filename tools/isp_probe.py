@@ -2,8 +2,7 @@
 
 Run it, then unplug and re-plug the keyboard. It connects during the bootloader's start-up
 window and reads the loader version, chip ID and CONFIG words. Then it sends RUN_APROM, which
-starts the normal firmware unchanged. The session it opens is read-only: swordsman.isp refuses
-erase and write commands unless a session is created with allow_write=True.
+starts the normal firmware unchanged.
 
     python tools/isp_probe.py
     python tools/isp_probe.py --dry-run    # print the packets only, touch nothing

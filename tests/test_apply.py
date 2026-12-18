@@ -46,5 +46,13 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(all(len(r) == 8 and r[0] == 5 for r in reps))
 
 
+class KeysCommandTests(unittest.TestCase):
+    def test_layout_option_needs_no_keyboard(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli.main(["keys", "--layout", "91"]), 0)
+        self.assertIn(" 29  yen", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

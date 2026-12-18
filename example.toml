@@ -1,7 +1,7 @@
 # Example swordsman configuration. Apply with:  python -m swordsman apply example.toml
 
 report_rate = 1000          # 125, 250, 500 or 1000 Hz
-active_profile = 1          # profile to leave selected (1-3 = G1-G3)
+active_profile = 1          # profile to leave selected (1-3 = G1-G3, Fn+F1-F3)
 
 [profile.1.lighting]
 mode = "static"             # off, static, spectrum, rainbow, power-gauge, breathing,
@@ -18,6 +18,7 @@ scrolllock = "disable"
 [profile.2.lighting]
 mode = "custom"
 color = "101010"            # base colour for every key
+side = "0000ff"             # side strip colour (default: same as color)
 brightness = 12
 [profile.2.lighting.keys]
 "w,a,s,d" = "ff0000"

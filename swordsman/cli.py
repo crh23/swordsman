@@ -52,7 +52,8 @@ def cmd_info(kb: Keyboard, args) -> None:
     print(f"layout     : {kb.layout}-key")
     print(f"firmware   : {kb.firmware}")
     print(f"framing    : {'7-byte' if kb.seven_byte_framing else '6-byte'} bulk reports")
-    print(f"status (FA): {kb.status().hex(' ')}")
+    status = kb.status()
+    print(f"status     : {P.describe_status(status)} ({status.hex(' ')})")
 
 
 def cmd_profile(kb: Keyboard, args) -> None:
@@ -112,20 +113,20 @@ def cmd_macro(kb: Keyboard, args) -> None:
 
 
 def cmd_colors(kb: Keyboard, args) -> None:
-    layout_keys = P.KEY_INDEX_VK[kb.layout]
     base = P.parse_color(args.all) if args.all else (0, 0, 0)
-    colors = {i: base for i in range(len(layout_keys))}
+    colors = {i: base for i in range(P.KEY_LED_COUNT[kb.layout])}
+    side = P.parse_color(args.side) if args.side else base
     for spec in args.key or []:
         name, _, col = spec.partition("=")
         rgb = P.parse_color(col)
         for n in name.split(","):
             colors[P.key_index(kb.layout, P.resolve_vk(n))] = rgb
-    kb.set_custom_colors(colors, brightness=args.brightness)
-    print(f"custom colours written for {len(colors)} keys")
+    kb.set_custom_colors(colors, brightness=args.brightness, side=[side] * P.SIDE_LED_COUNT)
+    print(f"custom colours written for {len(colors)} keys and the side strip")
 
 
 def cmd_keys(kb: Keyboard | None, args) -> None:
-    layout = kb.layout if kb else args.layout
+    layout = args.layout or (kb.layout if kb else "88")
     for i, vk in enumerate(P.KEY_INDEX_VK[layout]):
         print(f"{i:3d}  {P.VK_NAMES.get(vk, hex(vk))}")
 
@@ -167,11 +168,13 @@ def cmd_apply(kb: Keyboard, args) -> None:
             mode = _mode(light["mode"])
             if mode == P.Mode.CUSTOM:
                 base = P.parse_color(light.get("color", "000000"))
-                colors = {i: base for i in range(len(P.KEY_INDEX_VK[kb.layout]))}
+                colors = {i: base for i in range(P.KEY_LED_COUNT[kb.layout])}
                 for keys, col in light.get("keys", {}).items():
                     for n in keys.split(","):
                         colors[P.key_index(kb.layout, P.resolve_vk(n))] = P.parse_color(col)
-                kb.set_custom_colors(colors, brightness=kw.get("brightness", 15))
+                side = P.parse_color(light.get("side", light.get("color", "000000")))
+                kb.set_custom_colors(colors, brightness=kw.get("brightness", 15),
+                                     side=[side] * P.SIDE_LED_COUNT)
             else:
                 kb.set_lighting(mode, **kw)
             print(f"  lighting {mode.name.lower()}")
@@ -216,11 +219,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("rate", help="set USB report rate")
     s.add_argument("hz", type=int, choices=[125, 250, 500, 1000])
 
-    for name, helptext in (("remap", "assign a key (or ctrl+c style combo) to a key"),):
-        s = sub.add_parser(name, help=helptext)
-        s.add_argument("key")
-        s.add_argument("target", help="key name, or combo like lctrl+c")
-        s.add_argument("-p", "--profile", type=_profile, default=0)
+    s = sub.add_parser("remap", help="make a key send another key or a combo")
+    s.add_argument("key")
+    s.add_argument("target", help="key name, combo like lctrl+c, or a HID code like 0x68")
+    s.add_argument("-p", "--profile", type=_profile, default=0)
 
     s = sub.add_parser("disable", help="disable keys")
     s.add_argument("keys", nargs="+")
@@ -240,10 +242,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("colors", help="per-key colours (switches to custom mode)")
     s.add_argument("--all", help="base colour for every key")
     s.add_argument("--key", action="append", metavar="KEYS=RRGGBB", help="e.g. w,a,s,d=ff0000")
+    s.add_argument("--side", metavar="RRGGBB", help="side strip colour (default: the --all colour)")
     s.add_argument("-b", "--brightness", type=int, default=15)
 
     s = sub.add_parser("keys", help="list key names for the layout")
-    s.add_argument("--layout", choices=["87", "88", "91"], default="88")
+    s.add_argument("--layout", choices=["87", "88", "91"], help="default: the connected keyboard's, else 88")
 
     s = sub.add_parser("reset", help="factory reset (erases on-board data)")
     s.add_argument("--yes", action="store_true")
@@ -267,6 +270,9 @@ COMMANDS = {
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.cmd == "keys" and args.layout:
+        cmd_keys(None, args)
+        return 0
     if args.cmd == "list":
         boards = find_keyboards()
         if not boards:
@@ -277,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         kb = Keyboard.open()
-    except DeviceNotFound as e:
+    except (DeviceNotFound, OSError) as e:
         if args.cmd == "keys":
             cmd_keys(None, args)
             return 0
@@ -285,8 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         COMMANDS[args.cmd](kb, args)
-    except (KeyError, ValueError) as e:
-        print(f"error: {e}", file=sys.stderr)
+    except (KeyError, ValueError, OSError) as e:
+        print(f"error: {e.args[0] if isinstance(e, KeyError) else e}", file=sys.stderr)
         return 2
     finally:
         kb.close()
