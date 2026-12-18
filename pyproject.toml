@@ -1,0 +1,18 @@
+[project]
+name = "swordsman"
+version = "0.1.0"
+description = "Open replacement for DREVO Power Console keyboard settings (BladeMaster PRO/TE)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+swordsman = "swordsman.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["swordsman"]

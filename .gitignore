@@ -1,0 +1,14 @@
+# DREVO's copyrighted files: never commit these. Extract the firmware locally with
+# tools/extract_firmware.py (see firmware/README.md).
+*.bin
+*.zip
+*.exe
+*.dll
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
