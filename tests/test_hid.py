@@ -55,6 +55,8 @@ class LinuxTests(unittest.TestCase):
             (root / "hidraw9").mkdir()  # no device files: skipped
             self.assertEqual(linux.find_vendor_interfaces(0x1A2C, 0xB58E, root), ["/dev/hidraw0"])
             self.assertEqual(linux.find_vendor_interfaces(0x1A2C, 0xB58E, root / "missing"), [])
+            self.assertEqual(linux.find_paths(0x1A2C, 0xB58E, root),
+                             ["/dev/hidraw0", "/dev/hidraw1", "/dev/hidraw3"])
 
 
 class MacTests(unittest.TestCase):
@@ -68,6 +70,7 @@ class BackendTests(unittest.TestCase):
     def test_platform_backend(self):
         expected = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
         self.assertEqual(hid.find_vendor_interfaces.__module__, f"swordsman.hid.{expected}")
+        self.assertEqual(hid.InterruptDevice.__module__, f"swordsman.hid.{expected}")
 
 
 if __name__ == "__main__":

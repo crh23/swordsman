@@ -86,7 +86,10 @@ print "Unplug the keyboard, then plug it back in now" and wait for that (120 sec
    a listed stock image unless you pass `--modified`, and then shows which bytes differ from
    stock.
 
-The tools talk to the keyboard through Windows' HID API, like swordsman itself.
+The tools use the same USB code as swordsman. Flashing is tested on Windows only; on Linux and
+macOS it is EXPERIMENTAL. On Linux, install the udev rule from the main README. If the probe keeps
+saying the window was missed, try `sudo`, since udev may grant access too late. A failed flash
+leaves the bootloader intact, so the keyboard can still be reflashed, from Windows if need be.
 
 Profiles, remaps and colours are on a separate SPI flash chip, so flashing doesn't touch them.
 

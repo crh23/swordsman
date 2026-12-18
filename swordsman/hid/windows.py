@@ -126,3 +126,76 @@ class HIDDevice:
         if not _hid.HidD_GetFeature(self._h, buf, length):
             raise HIDError(ctypes.get_last_error(), "HidD_GetFeature failed")
         return buf.raw[:length]
+
+
+find_paths = enumerate_paths
+
+
+# --- interrupt reports (overlapped I/O), used by the ISP flasher -------------------------------
+FILE_FLAG_OVERLAPPED = 0x40000000
+WAIT_OBJECT_0, ERROR_IO_PENDING = 0, 997
+
+
+class _OVERLAPPED(ctypes.Structure):
+    _fields_ = [("Internal", ctypes.c_void_p), ("InternalHigh", ctypes.c_void_p),
+                ("Offset", wt.DWORD), ("OffsetHigh", wt.DWORD), ("hEvent", wt.HANDLE)]
+
+
+_k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.c_void_p]
+_k32.CreateFileW.restype = ctypes.c_void_p
+_k32.CreateEventW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.BOOL, wt.LPCWSTR]
+_k32.CreateEventW.restype = wt.HANDLE
+_k32.WriteFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.POINTER(_OVERLAPPED)]
+_k32.ReadFile.argtypes = _k32.WriteFile.argtypes
+_k32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+_k32.GetOverlappedResult.argtypes = [ctypes.c_void_p, ctypes.POINTER(_OVERLAPPED), ctypes.POINTER(wt.DWORD), wt.BOOL]
+_k32.CancelIo.argtypes = [ctypes.c_void_p]
+_k32.CloseHandle.argtypes = [ctypes.c_void_p]
+_k32.ResetEvent.argtypes = [wt.HANDLE]
+_hid.HidD_GetPreparsedData.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+_hid.HidD_FreePreparsedData.argtypes = [ctypes.c_void_p]
+_hid.HidP_GetCaps.argtypes = [ctypes.c_void_p, ctypes.POINTER(_HIDP_CAPS)]
+
+
+class InterruptDevice:
+    """A HID interface opened for interrupt (input/output) reports with report ID 0."""
+
+    def __init__(self, path: str):
+        h = _k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_RW, None,
+                             OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)
+        if h in (None, INVALID_HANDLE):
+            raise HIDError(ctypes.get_last_error(), f"cannot open {path}")
+        self.h = h
+        pp, caps = ctypes.c_void_p(), _HIDP_CAPS()
+        if _hid.HidD_GetPreparsedData(h, ctypes.byref(pp)):
+            _hid.HidP_GetCaps(pp, ctypes.byref(caps))
+            _hid.HidD_FreePreparsedData(pp)
+        self.out_len = caps.OutputReportByteLength or 65
+        self.in_len = caps.InputReportByteLength or 65
+        self.event = _k32.CreateEventW(None, True, False, None)
+
+    def _io(self, fn, buf, timeout_ms: int) -> int:
+        _k32.ResetEvent(self.event)
+        ov, n = _OVERLAPPED(hEvent=self.event), wt.DWORD()
+        if not fn(self.h, buf, len(buf), ctypes.byref(n), ctypes.byref(ov)):
+            if ctypes.get_last_error() != ERROR_IO_PENDING:
+                raise HIDError(ctypes.get_last_error(), "HID I/O failed")
+            if _k32.WaitForSingleObject(self.event, timeout_ms) != WAIT_OBJECT_0:
+                _k32.CancelIo(self.h)
+                _k32.GetOverlappedResult(self.h, ctypes.byref(ov), ctypes.byref(n), True)
+                raise TimeoutError
+            _k32.GetOverlappedResult(self.h, ctypes.byref(ov), ctypes.byref(n), False)
+        return n.value
+
+    def write(self, packet: bytes, timeout_ms: int = 500) -> None:
+        buf = (ctypes.c_ubyte * self.out_len)(*(b"\x00" + packet).ljust(self.out_len, b"\x00"))
+        self._io(_k32.WriteFile, buf, timeout_ms)
+
+    def read(self, timeout_ms: int = 500) -> bytes:
+        buf = (ctypes.c_ubyte * self.in_len)()
+        n = self._io(_k32.ReadFile, buf, timeout_ms)
+        return bytes(buf)[1:n]
+
+    def close(self) -> None:
+        _k32.CloseHandle(self.event)
+        _k32.CloseHandle(self.h)

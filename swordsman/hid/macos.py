@@ -10,11 +10,13 @@ iTerm, ...). Paths are "DevSrvsID:<registry entry id>", the same form hidapi use
 from __future__ import annotations
 
 import ctypes
+import time
 from ctypes import byref, c_int32, c_long, c_uint32, c_uint64, c_void_p
 
 from ._common import HIDError
 
 VENDOR_USAGE_PAGE = 0xFF00
+_REPORT_OUTPUT = 1             # kIOHIDReportTypeOutput
 _REPORT_FEATURE = 2            # kIOHIDReportTypeFeature
 _NUMBER_SINT32 = 3             # kCFNumberSInt32Type
 _UTF8 = 0x08000100             # kCFStringEncodingUTF8
@@ -22,11 +24,16 @@ _NOT_PERMITTED = 0xE00002E2    # kIOReturnNotPermitted
 _PATH_PREFIX = "DevSrvsID:"
 
 _iokit = _cf = None
+_run_loop_mode = None
+
+# void (*)(void *context, IOReturn, void *sender, IOHIDReportType, uint32_t id, uint8_t *report, CFIndex len)
+_REPORT_CALLBACK = ctypes.CFUNCTYPE(None, c_void_p, c_int32, c_void_p, c_uint32, c_uint32,
+                                    ctypes.POINTER(ctypes.c_uint8), c_long)
 
 
 def _load() -> None:
     """Load the frameworks on first use, so this module imports on any OS."""
-    global _iokit, _cf
+    global _iokit, _cf, _run_loop_mode
     if _iokit is not None:
         return
     iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
@@ -58,9 +65,16 @@ def _load() -> None:
         (iokit.IOHIDDeviceSetReport, c_int32, [c_void_p, c_uint32, c_long, c_void_p, c_long]),
         (iokit.IOHIDDeviceGetReport, c_int32,
          [c_void_p, c_uint32, c_long, c_void_p, ctypes.POINTER(c_long)]),
+        (iokit.IOHIDDeviceRegisterInputReportCallback, None,
+         [c_void_p, c_void_p, c_long, _REPORT_CALLBACK, c_void_p]),
+        (iokit.IOHIDDeviceScheduleWithRunLoop, None, [c_void_p, c_void_p, c_void_p]),
+        (iokit.IOHIDDeviceUnscheduleFromRunLoop, None, [c_void_p, c_void_p, c_void_p]),
+        (cf.CFRunLoopGetCurrent, c_void_p, []),
+        (cf.CFRunLoopRunInMode, c_int32, [c_void_p, ctypes.c_double, ctypes.c_bool]),
     ]
     for fn, restype, argtypes in sigs:
         fn.restype, fn.argtypes = restype, argtypes
+    _run_loop_mode = c_void_p.in_dll(cf, "kCFRunLoopDefaultMode").value
     _iokit, _cf = iokit, cf
 
 
@@ -104,7 +118,7 @@ def _usage_pages(dev) -> set[int]:
     return pages
 
 
-def find_vendor_interfaces(vid: int, pid: int) -> list[str]:
+def _find(vid: int, pid: int, need_vendor_page: bool) -> list[str]:
     _load()
     found = []
     manager = _iokit.IOHIDManagerCreate(None, 0)
@@ -122,7 +136,7 @@ def find_vendor_interfaces(vid: int, pid: int) -> list[str]:
             for dev in refs:
                 if _int_property(dev, "VendorID") != vid or _int_property(dev, "ProductID") != pid:
                     continue
-                if VENDOR_USAGE_PAGE not in _usage_pages(dev):
+                if need_vendor_page and VENDOR_USAGE_PAGE not in _usage_pages(dev):
                     continue
                 entry = c_uint64()
                 if _iokit.IORegistryEntryGetRegistryEntryID(_iokit.IOHIDDeviceGetService(dev), byref(entry)) == 0:
@@ -134,10 +148,38 @@ def find_vendor_interfaces(vid: int, pid: int) -> list[str]:
     return found
 
 
+def find_vendor_interfaces(vid: int, pid: int) -> list[str]:
+    return _find(vid, pid, need_vendor_page=True)
+
+
+def find_paths(vid: int, pid: int) -> list[str]:
+    return _find(vid, pid, need_vendor_page=False)
+
+
 def parse_path(path: str) -> int:
     if not path.startswith(_PATH_PREFIX):
         raise HIDError(0, f"not a macOS HID path: {path}")
     return int(path[len(_PATH_PREFIX):])
+
+
+def _open(path: str):
+    service = _iokit.IOServiceGetMatchingService(0, _iokit.IORegistryEntryIDMatching(parse_path(path)))
+    if not service:
+        raise HIDError(0, f"device {path} is gone")
+    try:
+        dev = _iokit.IOHIDDeviceCreate(None, service)
+    finally:
+        _iokit.IOObjectRelease(service)
+    if not dev:
+        raise HIDError(0, f"cannot create a HID device for {path}")
+    ret = _iokit.IOHIDDeviceOpen(dev, 0) & 0xFFFFFFFF
+    if ret:
+        _cf.CFRelease(dev)
+        if ret == _NOT_PERMITTED:
+            raise HIDError(ret, "macOS refused access to the keyboard: allow Input Monitoring for "
+                                "this terminal app in System Settings > Privacy & Security")
+        raise HIDError(ret, f"IOHIDDeviceOpen failed ({ret:#010x})")
+    return dev
 
 
 class HIDDevice:
@@ -147,23 +189,7 @@ class HIDDevice:
         _load()
         self.path = path
         self._dev = None
-        service = _iokit.IOServiceGetMatchingService(0, _iokit.IORegistryEntryIDMatching(parse_path(path)))
-        if not service:
-            raise HIDError(0, f"device {path} is gone")
-        try:
-            dev = _iokit.IOHIDDeviceCreate(None, service)
-        finally:
-            _iokit.IOObjectRelease(service)
-        if not dev:
-            raise HIDError(0, f"cannot create a HID device for {path}")
-        ret = _iokit.IOHIDDeviceOpen(dev, 0) & 0xFFFFFFFF
-        if ret:
-            _cf.CFRelease(dev)
-            if ret == _NOT_PERMITTED:
-                raise HIDError(ret, "macOS refused access to the keyboard: allow Input Monitoring for "
-                                    "this terminal app in System Settings > Privacy & Security")
-            raise HIDError(ret, f"IOHIDDeviceOpen failed ({ret:#010x})")
-        self._dev = dev
+        self._dev = _open(path)
         self.usage_page = VENDOR_USAGE_PAGE  # find_vendor_interfaces only returns such devices
 
     def close(self) -> None:
@@ -195,3 +221,51 @@ class HIDDevice:
         if ret:
             raise HIDError(ret, f"IOHIDDeviceGetReport failed ({ret:#010x})")
         return buf.raw[:length]
+
+
+class InterruptDevice:
+    """An IOHIDDevice for unnumbered interrupt reports (the ISP bootloader).
+
+    Input reports arrive through a callback while the run loop runs, so read() runs it until
+    a report is queued or the timeout passes."""
+
+    def __init__(self, path: str):
+        _load()
+        self.path = path
+        self._dev = None
+        self._dev = _open(path)
+        size = _int_property(self._dev, "MaxInputReportSize") or 64
+        self._buf = (ctypes.c_uint8 * size)()
+        self._queue: list[bytes] = []
+        self._callback = _REPORT_CALLBACK(self._on_report)  # keep a reference while registered
+        self._loop = _cf.CFRunLoopGetCurrent()
+        _iokit.IOHIDDeviceRegisterInputReportCallback(self._dev, self._buf, size, self._callback, None)
+        _iokit.IOHIDDeviceScheduleWithRunLoop(self._dev, self._loop, _run_loop_mode)
+
+    def _on_report(self, context, result, sender, report_type, report_id, report, length):
+        self._queue.append(ctypes.string_at(report, length))
+
+    def write(self, packet: bytes, timeout_ms: int = 500) -> None:
+        # Report ID 0: IOKit takes the report without the ID byte.
+        data = bytes(packet)
+        buf = ctypes.create_string_buffer(data, len(data))
+        ret = _iokit.IOHIDDeviceSetReport(self._dev, _REPORT_OUTPUT, 0, buf, len(data)) & 0xFFFFFFFF
+        if ret:
+            raise HIDError(ret, f"IOHIDDeviceSetReport failed ({ret:#010x})")
+
+    def read(self, timeout_ms: int = 500) -> bytes:
+        """One input report, without a report ID byte (unnumbered reports have none)."""
+        deadline = time.monotonic() + timeout_ms / 1000
+        while not self._queue:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            _cf.CFRunLoopRunInMode(_run_loop_mode, min(left, 0.05), True)
+        return self._queue.pop(0)
+
+    def close(self) -> None:
+        if self._dev:
+            _iokit.IOHIDDeviceUnscheduleFromRunLoop(self._dev, self._loop, _run_loop_mode)
+            _iokit.IOHIDDeviceClose(self._dev, 0)
+            _cf.CFRelease(self._dev)
+            self._dev = None

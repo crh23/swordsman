@@ -42,9 +42,9 @@ def parse_uevent(text: str) -> dict[str, str]:
     return out
 
 
-def matches(uevent: dict[str, str], vid: int, pid: int) -> bool:
+def matches(uevent: dict[str, str], vid: int, pid: int, interface: int | None = 0) -> bool:
     """HID_ID is bus:vendor:product in hex, e.g. 0003:00001A2C:0000B58E;
-    HID_PHYS ends in /inputN, the USB interface number."""
+    HID_PHYS ends in /inputN, the USB interface number. interface=None accepts any."""
     parts = uevent.get("HID_ID", "").split(":")
     if len(parts) != 3:
         return False
@@ -53,26 +53,47 @@ def matches(uevent: dict[str, str], vid: int, pid: int) -> bool:
             return False
     except ValueError:
         return False
-    return uevent.get("HID_PHYS", "").endswith("/input0")
+    return interface is None or uevent.get("HID_PHYS", "").endswith(f"/input{interface}")
+
+
+def _nodes(vid: int, pid: int, interface: int | None, root: Path):
+    """(hidraw name, sysfs device dir) for each matching node."""
+    if not root.is_dir():
+        return
+    for node in sorted(root.iterdir()):
+        dev = node / "device"
+        try:
+            if matches(parse_uevent((dev / "uevent").read_text()), vid, pid, interface):
+                yield node.name, dev
+        except OSError:
+            continue
 
 
 def find_vendor_interfaces(vid: int, pid: int, root: Path = SYSFS_HIDRAW) -> list[str]:
     """/dev/hidrawN paths for interface 0 of vid:pid whose descriptor has the vendor page."""
     found = []
-    if not root.is_dir():
-        return found
-    for node in sorted(root.iterdir()):
-        dev = node / "device"
+    for name, dev in _nodes(vid, pid, 0, root):
         try:
-            uevent = parse_uevent((dev / "uevent").read_text())
-            if not matches(uevent, vid, pid):
-                continue
-            if VENDOR_USAGE_PAGE not in usage_pages((dev / "report_descriptor").read_bytes()):
-                continue
+            if VENDOR_USAGE_PAGE in usage_pages((dev / "report_descriptor").read_bytes()):
+                found.append(f"/dev/{name}")
         except OSError:
             continue
-        found.append(f"/dev/{node.name}")
     return found
+
+
+def find_paths(vid: int, pid: int, root: Path = SYSFS_HIDRAW) -> list[str]:
+    """/dev/hidrawN paths for every HID interface of vid:pid."""
+    return [f"/dev/{name}" for name, _ in _nodes(vid, pid, None, root)]
+
+
+def _open(path: str) -> int:
+    try:
+        return os.open(path, os.O_RDWR)
+    except PermissionError as e:
+        raise HIDError(e.errno, f"no permission to open {path}; install the udev rule "
+                                "from the README, or run with sudo") from e
+    except OSError as e:
+        raise HIDError(e.errno, f"cannot open {path}: {e.strerror}") from e
 
 
 class HIDDevice:
@@ -83,13 +104,7 @@ class HIDDevice:
 
         self._ioctl = fcntl.ioctl
         self.path = path
-        try:
-            self._fd = os.open(path, os.O_RDWR)
-        except PermissionError as e:
-            raise HIDError(e.errno, f"no permission to open {path}; install the udev rule "
-                                    "from the README, or run with sudo") from e
-        except OSError as e:
-            raise HIDError(e.errno, f"cannot open {path}: {e.strerror}") from e
+        self._fd = _open(path)
         self.usage_page = VENDOR_USAGE_PAGE  # find_vendor_interfaces only returns such nodes
 
     def close(self) -> None:
@@ -120,3 +135,35 @@ class HIDDevice:
         except OSError as e:
             raise HIDError(e.errno, "HIDIOCGFEATURE failed") from e
         return bytes(buf)
+
+
+class InterruptDevice:
+    """A hidraw node for unnumbered interrupt reports (the ISP bootloader)."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self._fd = _open(path)
+
+    def write(self, packet: bytes, timeout_ms: int = 500) -> None:
+        # Byte 0 is the report ID; for 0 the kernel drops it and sends the rest.
+        try:
+            os.write(self._fd, b"\x00" + bytes(packet))
+        except OSError as e:
+            raise HIDError(e.errno, "HID write failed") from e
+
+    def read(self, timeout_ms: int = 500) -> bytes:
+        """One input report, without a report ID byte (unnumbered reports have none)."""
+        import select
+
+        ready, _, _ = select.select([self._fd], [], [], timeout_ms / 1000)
+        if not ready:
+            raise TimeoutError
+        try:
+            return os.read(self._fd, 4096)
+        except OSError as e:
+            raise HIDError(e.errno, "HID read failed") from e
+
+    def close(self) -> None:
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None

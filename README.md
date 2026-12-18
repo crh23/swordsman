@@ -2,9 +2,9 @@
 
 > [!WARNING]
 > **EXPERIMENTAL BRANCH: Linux and macOS support is untested.** This branch adds Linux and macOS
-> support, written without access to either system with a keyboard attached. It may not find the
-> keyboard, or may fail when it does. Windows works as on `main`. If you try it on Linux or macOS,
-> please report what happens.
+> support, including firmware flashing, written without access to either system with a keyboard
+> attached. It may not find the keyboard, or may fail when it does. Windows works as on `main`.
+> If you try it on Linux or macOS, please report what happens.
 
 Change the settings on a DREVO BladeMaster keyboard without **DREVO Power Console** (DPC):
 lighting, per-key colours, key remaps, macros and polling rate. Small, and no dependencies.
@@ -28,17 +28,18 @@ DPC first.
 
 - **Linux:** the keyboard's HID node is root-only by default. To use swordsman without `sudo`,
   save this as `/etc/udev/rules.d/70-drevo-blademaster.rules`, then unplug and replug the
-  keyboard:
+  keyboard. The second line is for the firmware flasher's bootloader:
 
   ```
   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="b57e|b58e|b5be|b51f|b58f|b5bf", TAG+="uaccess"
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="3f00", TAG+="uaccess"
   ```
 
 - **macOS:** settings go through the same USB interface as typing, so macOS asks for **Input
   Monitoring** permission on first use. Allow it for your terminal app in System Settings >
   Privacy & Security, then run the command again.
 
-Firmware flashing ([firmware/](firmware/README.md)) is still Windows only.
+Firmware flashing ([firmware/](firmware/README.md)) is tested on Windows only.
 
 From this folder:
 
