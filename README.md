@@ -1,31 +1,51 @@
 # swordsman
 
-A small, dependency-free replacement for the settings side of **DREVO Power Console** (DPC
-1.1.1.9) for DREVO BladeMaster keyboards, reconstructed from DPC's code. Tested on a PRO 88
-(firmware `Pro88_H0.01_S2.03`).
+Change the settings on a DREVO BladeMaster keyboard without **DREVO Power Console** (DPC):
+lighting, per-key colours, key remaps, macros and polling rate. Small, and no dependencies.
 
 > **Not affiliated with DREVO.** "DREVO" and "BladeMaster" are their trademarks, used only to say
 > which keyboards this works with. No DREVO software or firmware is included. Use at your own risk
 > (see [LICENSE](LICENSE)).
 
-Requires Windows and Python 3.11+. Close DPC first.
+## Keyboards
+
+- BladeMaster PRO 87, TE 87 and TS 87
+- BladeMaster PRO 88 and TE 88
+- BladeMaster PRO 91 and TE 91
+
+Only the PRO 88 has been tested. If you have another one, see [Help wanted](#help-wanted).
+
+## Getting started
+
+Needs Windows and Python 3.11+. Close DPC first.
+
+From this folder:
 
 ```powershell
 python -m swordsman info
 ```
 
-`pip install -e .` adds a `swordsman` command to your shell.
+Or run `pip install -e .` once to get a `swordsman` command.
 
-## Keyboards
+Some examples:
 
-| Model | PID | Layout |
-|---|---|---|
-| BladeMaster PRO 87 / TE 87 / TS 87 | 0xB57E / 0xB51F / 0xB51F | 87 (ANSI) |
-| BladeMaster PRO 88 / TE 88 | 0xB58E / 0xB58F | 88 (ISO) |
-| BladeMaster PRO 91 / TE 91 | 0xB5BE / 0xB5BF | 91 (JIS) |
+```powershell
+python -m swordsman light breathing -c 00aaff -s 2 -b 12
+```
 
-All use vendor ID 0x1A2C. The TS 87 shares the TE 87's PID and shows as a TE 87. Only the PRO 88
-has been tested.
+```powershell
+python -m swordsman colors --all 202020 --key w,a,s,d=ff0000
+```
+
+```powershell
+python -m swordsman remap capslock lctrl
+```
+
+```powershell
+python -m swordsman macro f12 "down:lctrl,tap:c,up:lctrl"
+```
+
+To keep a whole setup in one file, see [example.toml](example.toml) and use `apply`.
 
 ## Commands
 
@@ -34,7 +54,7 @@ Profiles are 1–3, called G1–G3 and switched on the keyboard with Fn+F1–F3;
 | Command | What it does |
 |---|---|
 | `list` | lists connected keyboards |
-| `info` | model, firmware version and raw status |
+| `info` | model, firmware version, and the current profile, mode and colours |
 | `profile N` | switches the active profile |
 | `light MODE [-b 0-15] [-s 0-4] [-c RRGGBB] [-d right\|left\|down\|up]` | sets the lighting effect |
 | `colors [--all RRGGBB] [--key KEYS=RRGGBB ...] [--side RRGGBB] [-b 0-15]` | sets per-key and side-strip colours (switches to Custom mode). `--all` is the base colour; each `--key` gives one colour to a comma-separated list of keys, e.g. `--key w,a,s,d=ff0000`, and can be repeated; `--side` defaults to the `--all` colour |
@@ -45,53 +65,64 @@ Profiles are 1–3, called G1–G3 and switched on the keyboard with Fn+F1–F3;
 | `default KEY... \| --all [-p N]` | restores keys |
 | `keys [--layout 87\|88\|91]` | lists key names |
 | `apply FILE.toml` | applies a whole configuration ([example.toml](example.toml)) |
-| `dump-key KEY [-p N]` | hex dump of the entry the keyboard stores for a key (for debugging; layout in [PROTOCOL.md](PROTOCOL.md#key-payload)) |
 | `reset --yes` | factory reset: **erases all remaps, macros and colours** |
+| `dump-key KEY [-p N]` | for debugging: hex dump of what the keyboard stores for a key |
 
-Modes: off, static, spectrum, rainbow, power-gauge, breathing, twinkling-stars, reactive, marquee,
-aurora, icy-fire, fn, custom. `custom` shows the colours set by `colors`. Static, breathing, twinkling-stars, reactive and aurora take a
-colour; rainbow takes a direction. Besides the names `keys` lists, remap and macro targets can be
-`kp-0`…`kp-9`, `kp-plus` and the other keypad keys, `numlock`, or `f13`…`f20`.
+Lighting modes: off, static, spectrum, rainbow, power-gauge, breathing, twinkling-stars, reactive,
+marquee, aurora, icy-fire, fn, custom. `custom` shows the colours set by `colors`. Static,
+breathing, twinkling-stars, reactive and aurora take a colour; rainbow takes a direction.
 
-The knob (87 and 88 layouts only) is four keys: `knob-click`, `knob-double`, `knob-ccw` and `knob-cw`.
-They can be remapped like any other key, but not to volume, since media keys aren't supported
-yet. The knob keys are untested, even on the PRO 88.
+Besides the names `keys` lists, remap and macro targets can be `kp-0`…`kp-9`, `kp-plus` and the
+other keypad keys, `numlock`, or `f13`…`f20`.
 
-```powershell
-python -m swordsman light breathing -c 00aaff -s 2 -b 12
-```
-
-```powershell
-python -m swordsman remap capslock lctrl
-```
+The knob (87 and 88 only) normally controls the lighting. Its four actions can be remapped like
+keys: `knob-click`, `knob-double`, `knob-ccw` and `knob-cw`. Not to volume yet, since media keys
+aren't supported. This is untested, even on the PRO 88.
 
 ## Known gaps
 
-- Mouse-button and media-key targets (volume and so on) are not implemented, and neither is
-  DPC's per-key effect layer (a separate per-key lighting layer in DPC, with its own payload).
-- Delays in `macro` are rounded to the keyboard's own timing steps (about 20 ms up to 0.6 s, then
-  coarser). That was measured on a PRO 88 only; other models may differ.
-- The side strip takes one colour; the payload allows one per LED. Of the status reply, only the
-  profile, mode and custom-colour bytes are understood.
-- Untested: what the keyboard's own Fn lighting shortcuts do after `light off`. Turning lighting
-  back on with `light` works normally.
+- No mouse-button or media-key (volume and so on) targets.
+- No per-key effects (DPC's separate per-key lighting layer).
+- The side strip takes one colour.
+- Macro delays are rounded to the keyboard's own timing steps: about 20 ms up to 0.6 s, then
+  coarser. Measured on a PRO 88 only.
 
-## Protocol
+## Help wanted
 
-[PROTOCOL.md](PROTOCOL.md) has the commands and payload formats swordsman sends.
+If you have a model other than the PRO 88, the output of `python -m swordsman info` and
+[`tools/isp_probe.py`](tools/isp_probe.py) would help. So would a note that the keyboard isn't
+found.
 
-## Firmware
+## Technical details
+
+swordsman reimplements the settings side of DPC 1.1.1.9, reconstructed from DPC's code. It was
+tested on a PRO 88 running firmware `Pro88_H0.01_S2.03`.
+
+### USB IDs
+
+All use vendor ID 0x1A2C.
+
+| Model | PID | Layout |
+|---|---|---|
+| BladeMaster PRO 87 / TE 87 / TS 87 | 0xB57E / 0xB51F / 0xB51F | 87 (ANSI) |
+| BladeMaster PRO 88 / TE 88 | 0xB58E / 0xB58F | 88 (ISO) |
+| BladeMaster PRO 91 / TE 91 | 0xB5BE / 0xB5BF | 91 (JIS) |
+
+The TS 87 shares the TE 87's PID, so it shows up as a TE 87.
+
+### Protocol
+
+[PROTOCOL.md](PROTOCOL.md) has the commands and payload formats swordsman sends, including the
+key entry `dump-key` prints ([key payload](PROTOCOL.md#key-payload)). The side-strip payload
+allows one colour per LED, though swordsman sends one for all. Of the status reply `info` reads,
+only the profile, mode and custom-colour bytes are understood.
+
+### Firmware
 
 [firmware/](firmware/README.md) covers getting, analysing and flashing the keyboards' own
 firmware.
 
-## Help wanted
-
-Only the PRO 88 has been tested. If you have another model, the output of
-`python -m swordsman info` and [`tools/isp_probe.py`](tools/isp_probe.py), or a note that the
-keyboard isn't found, would help.
-
-## Tests
+### Tests
 
 ```powershell
 python -m unittest discover -s tests
@@ -99,6 +130,10 @@ python -m unittest discover -s tests
 
 They need no hardware and no DREVO files. Firmware images extracted into `firmware/` are also
 checked against [firmware/NOTES.md](firmware/NOTES.md).
+
+## Credits
+
+Reverse engineered with the help of [REA](https://rea.tools/).
 
 ## Licence
 
